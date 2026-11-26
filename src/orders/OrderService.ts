@@ -1,8 +1,11 @@
 import { database } from "../database.ts";
 import type { CartLine } from "../shared/calculateTotal.ts";
 // Deliberate boundary violation: Orders depends on a Payments implementation detail.
-import { StripeClient, type StripePayload } from "../payments/internal/StripeClient.ts";
-import { mapPaymentStatus } from "./mapPaymentStatus.ts";
+import {
+  StripeClient,
+  type StripePayload,
+} from "../payments/internal/StripeClient.ts";
+import { normalizePaymentStatus } from "../payments/index.ts";
 
 export class OrderService {
   private readonly stripe: StripeClient;
@@ -11,7 +14,12 @@ export class OrderService {
     this.stripe = stripe;
   }
 
-  async placeOrder(orderId: string, lines: CartLine[], total: number, payload: StripePayload) {
+  async placeOrder(
+    orderId: string,
+    lines: CartLine[],
+    total: number,
+    payload: StripePayload,
+  ) {
     for (const line of lines) {
       const row = database.stock.get(line.productId);
       if (!row || row.available < line.quantity) {
@@ -27,7 +35,7 @@ export class OrderService {
 
     database.orders.set(orderId, { id: orderId, status: "created", total });
     const providerResponse = await this.stripe.createCharge(payload);
-    const paymentStatus = mapPaymentStatus(providerResponse);
+    const paymentStatus = normalizePaymentStatus(providerResponse.state);
     const order = database.orders.get(orderId)!;
     order.paymentStatus = paymentStatus;
     order.status = paymentStatus === "paid" ? "confirmed" : "payment_pending";
