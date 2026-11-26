@@ -1,44 +1,47 @@
 import { database } from "../database.ts";
 import type { CartLine } from "../shared/calculateTotal.ts";
-// Deliberate boundary violation: Orders depends on a Payments implementation detail.
+import { StockRepository } from "../inventory/StockRepository.ts";
 import {
-  StripeClient,
-  type StripePayload,
-} from "../payments/internal/StripeClient.ts";
-import { normalizePaymentStatus } from "../payments/index.ts";
+  PaymentService,
+  type AuthorizePaymentRequest,
+} from "../payments/index.ts";
 
 export class OrderService {
-  private readonly stripe: StripeClient;
+  private readonly stock: StockRepository;
+  private readonly payments: PaymentService;
 
-  constructor(stripe = new StripeClient()) {
-    this.stripe = stripe;
+  constructor(stock = new StockRepository(), payments = new PaymentService()) {
+    this.stock = stock;
+    this.payments = payments;
   }
 
   async placeOrder(
     orderId: string,
-    lines: CartLine[],
+    lines: readonly CartLine[],
     total: number,
-    payload: StripePayload,
+    paymentRequest: Omit<AuthorizePaymentRequest, "orderId" | "amount">,
   ) {
-    for (const line of lines) {
-      const row = database.stock.get(line.productId);
-      if (!row || row.available < line.quantity) {
-        throw new Error(`Insufficient stock for ${line.productId}`);
-      }
-
-      // Deliberate ownership violation: Orders writes Inventory storage directly.
-      database.stock.set(line.productId, {
+    this.stock.reserve(
+      lines.map((line) => ({
         productId: line.productId,
-        available: row.available - line.quantity,
-      });
-    }
+        quantity: line.quantity,
+      })),
+    );
 
     database.orders.set(orderId, { id: orderId, status: "created", total });
-    const providerResponse = await this.stripe.createCharge(payload);
-    const paymentStatus = normalizePaymentStatus(providerResponse.state);
+
+    const paymentResult = await this.payments.authorizePayment({
+      orderId,
+      amount: total,
+      paymentToken: paymentRequest.paymentToken,
+      currency: paymentRequest.currency,
+    });
+
     const order = database.orders.get(orderId)!;
-    order.paymentStatus = paymentStatus;
-    order.status = paymentStatus === "paid" ? "confirmed" : "payment_pending";
+    order.paymentStatus = paymentResult.status;
+    order.status =
+      paymentResult.status === "paid" ? "confirmed" : "payment_pending";
+
     return { ...order };
   }
 }

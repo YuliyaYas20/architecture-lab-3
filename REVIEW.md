@@ -62,3 +62,16 @@
 
 **Difference from prediction and explanation:**
 Прогноз повністю підтвердився: `Reports`, `Notifications`, `database.ts` та `config.ts` залишилися без змін. Усі зміни локалізувалися у модулях-власниках та тестах, а розрив циклу `Orders <-> Payments` прибрав потребу в `orders/internal/orderMutations.ts`.
+
+## Actual impact
+
+**Реально змінені файли:**
+
+- `src/payments/internal/normalizeStatus.ts` та `src/payments/index.ts` — створено єдину нормалізацію статусів і provider-neutral публічний контракт `PaymentService`.
+- `src/payments/internal/StripeClient.ts` — прибрано імпорт `orders/internal/orderMutations.ts` (розірвано цикл залежностей) і додано підтримку стану `requires_action`.
+- `src/inventory/StockRepository.ts` — прибрано публічний запис `updateAvailable` і додано атомарний метод `reserve`.
+- `src/shared/calculateTotal.ts` — прибрано читання `runtimeConfig`, мутацію `lines` та виклик `auditLog`.
+- `src/orders/OrderService.ts` та `src/checkout/CheckoutController.ts` — переведено на публічні контракти `StockRepository` і `PaymentService`, видалено дублікати `mapPaymentStatus.ts` у `orders`, `notifications`, `reports`.
+
+**Порівняння з початковим прогнозом:**
+Фактичний перелік змінених файлів майже повністю збігся з прогнозом. Додатково довелося змінити `src/checkout/CheckoutController.ts` не лише через прибирання `StripePayload`, а й для перенесення туди побічного ефекту `auditLog.push` і передачі `runtimeConfig` після перетворення `calculateTotal` на чисту функцію. Модулі `notifications` та `reports` після видалення локальних копій `mapPaymentStatus.ts` не потребують змін при додаванні нових статусів провайдера.
